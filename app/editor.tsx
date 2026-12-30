@@ -33,6 +33,51 @@ function dates(data: FormData) {
   };
   return { start: slot("start"), end: slot("end") };
 }
+function addDays(day: string, offset: number) {
+  return new Date(Date.parse(`${day.slice(0, 10)}T00:00:00Z`) + offset * 86400000)
+    .toISOString()
+    .slice(0, 10);
+}
+export function ConfirmDialog({
+  title,
+  message,
+  confirmLabel,
+  onConfirm,
+  onClose,
+}: {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  return (
+    <dialog ref={ref} onClose={onClose} aria-labelledby="confirm-heading">
+      <div className="confirm-body">
+        <h2 id="confirm-heading">{title}</h2>
+        <p>{message}</p>
+        <div className="actions">
+          <button type="button" className="quiet" onClick={() => ref.current?.close()}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              ref.current?.close();
+              onConfirm();
+            }}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
 export function Editor({
   item,
   day,
@@ -56,6 +101,7 @@ export function Editor({
   }, []);
   const [preview, setPreview] = useState("");
   const errorKind = error ? noticeKind(error) : "error";
+  const maxDay = addDays(day, 180);
   return (
     <dialog
       ref={ref}
@@ -111,7 +157,7 @@ export function Editor({
             <fieldset className="slot">
               <legend>From</legend>
               <div className="slot-row">
-                <input required name="start" type="date" min={day} aria-label="Start date" />
+                <input required name="start" type="date" min={day} max={maxDay} aria-label="Start date" />
                 <input
                   name="startTime"
                   type="time"
@@ -123,7 +169,7 @@ export function Editor({
             <fieldset className="slot">
               <legend>Return by</legend>
               <div className="slot-row">
-                <input required name="end" type="date" min={day} aria-label="End date" />
+                <input required name="end" type="date" min={day} max={maxDay} aria-label="End date" />
                 <input
                   name="endTime"
                   type="time"

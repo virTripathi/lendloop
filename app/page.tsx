@@ -8,7 +8,15 @@ import {
   useQuery,
 } from "convex/react";
 import { ConvexProviderWithClerk } from "convex/react-clerk";
-import { Editor, noticeKind, problem, type Dialog, type NoticeKind, type Tool } from "./editor";
+import {
+  ConfirmDialog,
+  Editor,
+  noticeKind,
+  problem,
+  type Dialog,
+  type NoticeKind,
+  type Tool,
+} from "./editor";
 import { useEffect, useState } from "react";
 import { api } from "../convex/_generated/api";
 
@@ -56,13 +64,16 @@ function Loading() {
   );
 }
 type Notice = { message: string; kind: NoticeKind };
+type Confirmation = { title: string; message: string; confirmLabel: string; action: () => void };
 function Board() {
   const { isAuthenticated, isLoading } = useConvexAuth();
+  const { isSignedIn } = useAuth();
 
   const admin = useQuery(board.isAdmin, isAuthenticated ? {} : "skip");
   const [view, setView] = useState<View>("browse");
   const [category, filter] = useState("");
   const [dialog, open] = useState<Dialog | null>(null);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [day, setDay] = useState(today);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [pending, setPending] = useState(false);
@@ -107,8 +118,9 @@ function Board() {
       setPending(false);
     }
   }
+  const authMismatch = !isAuthenticated && !isLoading && Boolean(isSignedIn);
   return (
-    <main>
+    <>
       <header>
         <strong>
           <svg width="36" height="32" viewBox="0 0 36 32" aria-hidden="true">
@@ -129,6 +141,8 @@ function Board() {
             </button>
             <UserButton />
           </div>
+        ) : authMismatch ? (
+          <UserButton />
         ) : (
           !isLoading && (
             <SignInButton mode="modal">
@@ -137,224 +151,251 @@ function Board() {
           )
         )}
       </header>
-      {!isAuthenticated && !isLoading && (
-        <section className="hero">
-          <div>
-            <h1>Share tools with your neighbors.</h1>
+      <main>
+        {authMismatch && (
+          <div role="alert" className="notice notice-error">
+            <span>
+              Signed in to Clerk, but could not verify your session with Convex. Check your Convex auth
+              configuration and try again.
+            </span>
+            <button type="button" className="quiet" onClick={() => window.location.reload()}>
+              Retry
+            </button>
           </div>
-          <div className="art" aria-hidden="true" />
+        )}
+        {!isAuthenticated && !isLoading && !authMismatch && (
+          <section className="hero">
+            <div>
+              <h1>Share tools with your neighbors.</h1>
+            </div>
+            <div className="art" aria-hidden="true" />
+          </section>
+        )}
+        {isAuthenticated && (
+          <nav aria-label="Views">
+            {(Object.keys(views) as View[]).map(
+              (key) =>
+                (key !== "history" || admin) && (
+                  <button
+                    type="button"
+                    key={key}
+                    aria-pressed={view === key}
+                    onClick={() => {
+                      setView(key);
+                      filter("");
+                      setNotice(null);
+                    }}
+                  >
+                    {views[key]}
+                  </button>
+                ),
+            )}
+          </nav>
+        )}
+        <section className="title">
+          {isAuthenticated ? (
+            <h1>{view === "browse" ? "All tools" : views[view]}</h1>
+          ) : (
+            <h2>Available tools</h2>
+          )}
+          {view === "browse" && (
+            <select
+              id="category-filter"
+              name="category"
+              aria-label="Filter by category"
+              value={category}
+              onChange={(e) => filter(e.target.value)}
+            >
+              <option value="">All categories</option>
+              {categories.map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+          )}
         </section>
-      )}
-      {isAuthenticated && (
-        <nav>
-          {(Object.keys(views) as View[]).map(
-            (key) =>
-              (key !== "history" || admin) && (
-                <button
-                  type="button"
-                  key={key}
-                  aria-pressed={view === key}
-                  onClick={() => {
-                    setView(key);
-                    filter("");
-                    setNotice(null);
-                  }}
-                >
-                  {views[key]}
-                </button>
-              ),
-          )}
-        </nav>
-      )}
-      <section className="title">
-        {isAuthenticated ? (
-          <h1>{view === "browse" ? "All tools" : views[view]}</h1>
+        {notice && (
+          <div
+            role={notice.kind === "success" ? "status" : "alert"}
+            className={`notice notice-${notice.kind}`}
+          >
+            <span>{notice.message}</span>
+            <button
+              type="button"
+              className="notice-close"
+              aria-label="Dismiss message"
+              onClick={() => setNotice(null)}
+            >
+              ×
+            </button>
+          </div>
+        )}
+        {isLoading || list.status === "LoadingFirstPage" ? (
+          <Loading />
         ) : (
-          <h2>Available tools</h2>
-        )}
-        {view === "browse" && (
-          <select
-            aria-label="Filter by category"
-            value={category}
-            onChange={(e) => filter(e.target.value)}
-          >
-            <option value="">All categories</option>
-            {categories.map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </select>
-        )}
-      </section>
-      {notice && (
-        <div
-          role={notice.kind === "success" ? "status" : "alert"}
-          className={`notice notice-${notice.kind}`}
-        >
-          <span>{notice.message}</span>
-          <button
-            type="button"
-            className="notice-close"
-            aria-label="Dismiss message"
-            onClick={() => setNotice(null)}
-          >
-            ×
-          </button>
-        </div>
-      )}
-      {isLoading || list.status === "LoadingFirstPage" ? (
-        <Loading />
-      ) : (
-        <>
-          {!list.results.length && (
-            <p className="empty">
-              {list.status === "CanLoadMore"
-                ? "No available tools on this page."
-                : view === "mine"
-                  ? "List a tool to share it with your neighbors."
-                  : browsing
-                    ? "No tools here yet. Try another category."
-                    : "No requests here yet."}
-            </p>
-          )}
-          {browsing ? (
-            <div className="grid">
-              {tools.results.map((item, i) => (
-                <article key={member(item) ? item.id : i}>
-                  <small>{item.category}</small>
-                  <h3>{item.name}</h3>
-                  {member(item) && (
-                    <>
-                      <div className="meta">
-                        {item.condition}
-                        {item.trusted && " · ✓ Trusted Lender"}
-                      </div>
-                      <p>{item.description}</p>
-                      <div className="actions">
-                        <b className={item.taken ? "late" : ""}>
-                          {item.reserved
-                            ? "Reserved later today"
-                            : item.taken
-                              ? "On loan"
-                              : "Available now"}
-                        </b>
-                        <button type="button" className="quiet" onClick={() => open(item)}>
-                          {item.mine ? "Edit" : "Request dates"}
-                        </button>
-                      </div>
-                      {(item.mine || admin) && (
+          <>
+            {!list.results.length && (
+              <p className="empty">
+                {list.status === "CanLoadMore"
+                  ? "No available tools on this page."
+                  : view === "mine"
+                    ? "List a tool to share it with your neighbors."
+                    : browsing
+                      ? category
+                        ? "No tools in this category yet. Try another category."
+                        : isAuthenticated
+                          ? "No tools listed yet. List a tool to share it with your neighbors."
+                          : "No tools available right now. Check back soon."
+                      : "No requests here yet."}
+              </p>
+            )}
+            {browsing ? (
+              <div className="grid">
+                {tools.results.map((item, i) => (
+                  <article key={member(item) ? item.id : i}>
+                    <small>{item.category}</small>
+                    <h3>{item.name}</h3>
+                    {member(item) && (
+                      <>
+                        <div className="meta">
+                          {item.condition}
+                          {item.trusted && " · ✓ Trusted Lender"}
+                        </div>
+                        <p>{item.description}</p>
                         <div className="actions">
-                          {admin && (
+                          <b className={item.taken ? "late" : ""}>
+                            {item.reserved
+                              ? "Reserved later today"
+                              : item.taken
+                                ? "On loan"
+                                : "Available now"}
+                          </b>
+                          <button type="button" className="quiet" onClick={() => open(item)}>
+                            {item.mine ? "Edit" : "Request dates"}
+                          </button>
+                        </div>
+                        {(item.mine || admin) && (
+                          <div className="actions">
+                            {admin && (
+                              <button
+                                type="button"
+                                className="link"
+                                disabled={pending}
+                                onClick={() =>
+                                  setConfirmation({
+                                    title: item.trusted ? "Remove trust badge?" : "Mark lender as trusted?",
+                                    message:
+                                      (item.trusted ? "Remove trust from" : "Mark as trusted across") +
+                                      ` all listings by the lender of ${item.name}?`,
+                                    confirmLabel: item.trusted ? "Remove trust" : "Mark trusted",
+                                    action: () =>
+                                      run(
+                                        () => trust({ id: item.id, trusted: !item.trusted }),
+                                        "Lender updated.",
+                                      ),
+                                  })
+                                }
+                              >
+                                {item.trusted ? "Remove trust" : "Mark trusted"}
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="link"
                               disabled={pending}
-                              onClick={() => {
-                                if (
-                                  confirm(
-                                    (item.trusted ? "Remove trust from" : "Mark as trusted across") +
-                                      " all listings by the lender of " +
-                                      item.name +
-                                      "?",
-                                  )
-                                )
-                                  run(
-                                    () => trust({ id: item.id, trusted: !item.trusted }),
-                                    "Lender updated.",
-                                  );
-                              }}
+                              onClick={() =>
+                                setConfirmation({
+                                  title: `Remove ${item.name}?`,
+                                  message:
+                                    "Pending requests will close and borrowers will be notified. Approved loans stay active.",
+                                  confirmLabel: "Remove listing",
+                                  action: () => run(() => remove({ id: item.id }), "Listing removed."),
+                                })
+                              }
                             >
-                              {item.trusted ? "Remove trust" : "Mark trusted"}
+                              Remove
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            className="link"
-                            disabled={pending}
-                            onClick={() => {
-                              if (
-                                confirm(
-                                  "Remove " +
-                                    item.name +
-                                    "? Pending requests will close and borrowers will be notified. Approved loans stay active.",
-                                )
-                              )
-                                run(() => remove({ id: item.id }), "Listing removed.");
-                            }}
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </article>
-              ))}
-            </div>
-          ) : (
-            loans.results.map((l) => (
-              <article className="loan" key={l.id}>
-                <div>
-                  <small className={l.overdue ? "late" : ""}>{l.overdue ? "Overdue" : l.status}</small>
-                  <h3>{l.name}</h3>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </article>
+                ))}
+              </div>
+            ) : (
+              loans.results.map((l) => (
+                <article className="loan" key={l.id}>
                   <div>
-                    Request #{l.id.slice(0, 8)} {view !== "outgoing" && ` · Borrower ${l.borrowerRef}`}
+                    <small className={l.overdue ? "late" : ""}>{l.overdue ? "Overdue" : l.status}</small>
+                    <h3>{l.name}</h3>
+                    <div>
+                      Request #{l.id.slice(0, 8)} {view !== "outgoing" && ` · Borrower ${l.borrowerRef}`}
+                    </div>
+                    {intervalLabel(l.start, l.end)}
+                    <p>{l.activity}</p>
+                    {l.reminder && (
+                      <b className="late">
+                        Reminder posted {l.reminder} · Please return this tool to its lender.
+                      </b>
+                    )}
                   </div>
-                  {intervalLabel(l.start, l.end)}
-                  <p>{l.activity}</p>
-                  {l.reminder && (
-                    <b className="late">
-                      Reminder posted {l.reminder} · Please return this tool to its lender.
-                    </b>
-                  )}
-                </div>
-                <div className="actions">
-                  {l.canDecide && (
-                    <>
+                  <div className="actions">
+                    {l.canDecide && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={pending}
+                          aria-label={`Approve ${l.name} request ${l.id.slice(0, 8)}`}
+                          onClick={() => run(() => decide({ id: l.id, status: "approved" }), "Approved.")}
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          className="quiet"
+                          disabled={pending}
+                          aria-label={`Decline ${l.name} request ${l.id.slice(0, 8)}`}
+                          onClick={() => run(() => decide({ id: l.id, status: "declined" }), "Declined.")}
+                        >
+                          Decline
+                        </button>
+                      </>
+                    )}
+                    {l.canReturn && (
                       <button
                         type="button"
                         disabled={pending}
-                        aria-label={`Approve ${l.name} request ${l.id.slice(0, 8)}`}
-                        onClick={() => run(() => decide({ id: l.id, status: "approved" }), "Approved.")}
+                        aria-label={`Mark returned ${l.name} request ${l.id.slice(0, 8)}`}
+                        onClick={() =>
+                          run(() => decide({ id: l.id, status: "returned" }), "Return recorded.")
+                        }
                       >
-                        Approve
+                        Mark returned
                       </button>
-                      <button
-                        type="button"
-                        className="quiet"
-                        disabled={pending}
-                        aria-label={`Decline ${l.name} request ${l.id.slice(0, 8)}`}
-                        onClick={() => run(() => decide({ id: l.id, status: "declined" }), "Declined.")}
-                      >
-                        Decline
-                      </button>
-                    </>
-                  )}
-                  {l.canReturn && (
-                    <button
-                      type="button"
-                      disabled={pending}
-                      aria-label={`Mark returned ${l.name} request ${l.id.slice(0, 8)}`}
-                      onClick={() =>
-                        run(() => decide({ id: l.id, status: "returned" }), "Return recorded.")
-                      }
-                    >
-                      Mark returned
-                    </button>
-                  )}
-                </div>
-              </article>
-            ))
-          )}
-          {list.status === "CanLoadMore" && (
-            <button type="button" onClick={() => list.loadMore(20)}>
-              Load more
-            </button>
-          )}
-        </>
-      )}
-      {dialog && isAuthenticated && (
-        <Editor item={dialog} day={day} close={() => open(null)} done={pushNotice} />
-      )}
-    </main>
+                    )}
+                  </div>
+                </article>
+              ))
+            )}
+            {list.status === "CanLoadMore" && (
+              <button type="button" onClick={() => list.loadMore(20)}>
+                Load more
+              </button>
+            )}
+          </>
+        )}
+        {dialog && isAuthenticated && (
+          <Editor item={dialog} day={day} close={() => open(null)} done={pushNotice} />
+        )}
+        {confirmation && (
+          <ConfirmDialog
+            title={confirmation.title}
+            message={confirmation.message}
+            confirmLabel={confirmation.confirmLabel}
+            onConfirm={confirmation.action}
+            onClose={() => setConfirmation(null)}
+          />
+        )}
+      </main>
+    </>
   );
 }

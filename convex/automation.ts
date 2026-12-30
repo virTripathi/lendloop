@@ -35,7 +35,7 @@ export const send = internalAction({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         redirect: "error",
-
+        signal: AbortSignal.timeout(10000),
         body: JSON.stringify(await sign(process.env.CONVEX_TO_N8N_KEY ?? "", payload)),
       });
       if (!response.ok) throw Error();

@@ -15,7 +15,6 @@ import {
   nextDay,
   rangeError,
   toPoint,
-  today,
 } from "./rules";
 
 function requireThat(ok: unknown, message = "This action is unavailable."): asserts ok {
@@ -49,8 +48,7 @@ const badge = (ctx: QueryCtx, owner: string) =>
     .unique();
 const bookings = (ctx: QueryCtx, tool: Id<"tools">) =>
   ctx.db.query("loans").withIndex("calendar", (q) => q.eq("tool", tool).eq("status", "approved"));
-async function busy(ctx: QueryCtx, tool: Id<"tools">, start: string, end: string) {
-  const now = nowUTC();
+async function busy(ctx: QueryCtx, tool: Id<"tools">, start: string, end: string, now = nowUTC()) {
   const first = await bookings(ctx, tool).first();
   if (!first) return null;
   // Legacy rows sort first. Never approve against an incomplete calendar.
@@ -86,6 +84,9 @@ export const catalog = query({
   args: { ...paging, category: v.string(), mine: v.boolean() },
   handler: async (ctx, { paginationOpts, category, mine }) => {
     const owner = (await ctx.auth.getUserIdentity())?.subject;
+    // Server time decides availability; the client day arg only triggers UTC rollover refreshes.
+    const now = nowUTC();
+    const tomorrow = nextDay(now);
     requireThat(
       Number.isInteger(paginationOpts.numItems) &&
         paginationOpts.numItems > 0 &&
@@ -104,7 +105,7 @@ export const catalog = query({
       .paginate({ ...paginationOpts, maximumRowsRead: 80, maximumBytesRead: 256000 });
     const rows = await Promise.all(
       result.page.map(async (t) => {
-        const booking = await busy(ctx, t._id, nowUTC(), nextDay(today()));
+        const booking = await busy(ctx, t._id, now, tomorrow, now);
         const taken = !!booking;
         const summary = { name: t.name, category: t.category };
         if (!owner) return taken ? null : summary;
@@ -116,7 +117,7 @@ export const catalog = query({
           mine: t.owner === owner,
           taken,
           revision: t.revision ?? 0,
-          reserved: !!booking && toPoint(booking.start) > nowUTC(),
+          reserved: !!booking && toPoint(booking.start) > now,
           trusted: !!(await badge(ctx, t.owner)),
         };
       }),
@@ -345,6 +346,7 @@ export const requests = query({
     const result = await selected
       .order("desc")
       .paginate({ ...paginationOpts, maximumRowsRead: 80, maximumBytesRead: 256000 });
+    const now = nowUTC();
     const page = await Promise.all(
       result.page.map(async (loan) => {
         const tool = await ctx.db.get(loan.tool);
@@ -359,14 +361,14 @@ export const requests = query({
           .query("loans")
           .withIndex("pair", (q) => q.eq("lender", loan.lender).eq("borrower", loan.borrower))
           .first();
-        const overdue = loan.status === "approved" && endPoint(loan.start, loan.end) <= nowUTC();
+        const overdue = loan.status === "approved" && endPoint(loan.start, loan.end) <= now;
         const status = loan.closed
           ? "closed"
           : loan.status !== "pending"
             ? loan.status
             : !tool?.active || loan.revision !== (tool.revision ?? 0)
               ? "closed"
-              : isPastStart(loan.start, nowUTC()) || endPoint(loan.start, loan.end) <= nowUTC()
+              : isPastStart(loan.start, now) || endPoint(loan.start, loan.end) <= now
                 ? "expired"
                 : "pending";
         return {
@@ -388,7 +390,7 @@ export const requests = query({
                   ? "Notification queued"
                   : "Notification failed"),
           canDecide: status === "pending" && loan.lender === id,
-          canReturn: canReturn(status, loan.start, nowUTC(), loan.lender === id || loan.borrower === id),
+          canReturn: canReturn(status, loan.start, now, loan.lender === id || loan.borrower === id),
         };
       }),
     );

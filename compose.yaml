@@ -7,18 +7,26 @@ services:
       - .env.local
     environment:
       NEXT_TELEMETRY_DISABLED: "1"
+    security_opt:
+      - no-new-privileges:true
     volumes:
       - ./app:/app/app
       - ./convex:/app/convex
+      - ./next.config.ts:/app/next.config.ts
       - ./proxy.ts:/app/proxy.ts
       - ./tsconfig.json:/app/tsconfig.json
-    depends_on:
-      - n8n
 
   n8n:
     image: docker.n8n.io/n8nio/n8n:2.50.21
     ports:
       - "127.0.0.1:5678:5678"
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5678/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     environment:
       GENERIC_TIMEZONE: UTC
       TZ: UTC

@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --action: #174d3c;
   --ink: #173e34;
   --field: #70847a;
@@ -14,10 +15,14 @@ body {
     16px/1.5 system-ui,
     sans-serif;
 }
+header,
 main {
   max-width: 1170px;
   margin: auto;
-  padding: 0 5% 4rem;
+  padding: 0 5%;
+}
+main {
+  padding-bottom: 4rem;
 }
 header,
 header strong,
@@ -33,7 +38,7 @@ nav {
   flex-wrap: wrap;
 }
 header {
-  padding: 25px 0;
+  padding-block: 25px;
 }
 header strong {
   font-size: 26px;
@@ -54,6 +59,14 @@ textarea {
   padding: 10px 14px;
   background: white;
   max-width: 100%;
+}
+select {
+  appearance: none;
+  min-height: 44px;
+  padding-right: 38px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8' fill='none'%3E%3Cpath d='M1 1.5L6 6.5L11 1.5' stroke='%23173e34' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 14px center;
 }
 button {
   font-size: 14px;
@@ -272,6 +285,7 @@ dialog::backdrop {
   background: #102f2766;
 }
 form,
+.confirm-body,
 label {
   display: grid;
   gap: 14px;
@@ -296,7 +310,15 @@ label {
   header strong {
     font-size: 21px;
   }
-  header button {
+  header select {
+  appearance: none;
+  min-height: 44px;
+  padding-right: 38px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8' fill='none'%3E%3Cpath d='M1 1.5L6 6.5L11 1.5' stroke='%23173e34' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 14px center;
+}
+button {
     font-size: 12px;
     padding: 10px 8px;
   }
@@ -309,8 +331,5 @@ label {
   .title h1,
   .title h2 {
     font-size: 21px;
-  }
-  select {
-    font-size: 14px;
   }
 }

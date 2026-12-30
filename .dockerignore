@@ -5,6 +5,7 @@
 !app/**
 !convex/
 !convex/**
+!next.config.ts
 !proxy.ts
 !tsconfig.json
 **/.env*

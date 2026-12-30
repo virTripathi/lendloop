@@ -64,4 +64,26 @@ test("daily workflow carries the cursor and loan IDs through signed batches", as
   assert.deepEqual(batch.ids, page.ids);
   assert.equal(batch.op, "remind");
   assert.equal((await read("Sign page", batch)).cursor, page.next);
+  assert.throws(() => execute("overdue", "Prepare reminders", { ids: ["loan"], next: null }));
+});
+test("failure log workflow emits a restricted summary without payloads or secrets", () => {
+  const out = execute("errors", "Safe error summary", {
+    workflow: { name: "LendLoop · Request notifications" },
+    execution: { id: "99", lastNodeExecuted: "Record mock", data: { secret: "should-not-appear" } },
+  });
+  assert.deepEqual(out, {
+    workflow: "LendLoop · Request notifications",
+    execution: "99",
+    stage: "Record mock",
+  });
+});
+test("signing and request workflow reject malformed envelopes and future timestamps", async () => {
+  await assert.rejects(verify(env.CONVEX_TO_N8N_KEY, null));
+  await assert.rejects(verify(env.CONVEX_TO_N8N_KEY, []));
+  await assert.rejects(verify("short", await sign(env.CONVEX_TO_N8N_KEY, { id: "x" })));
+  const future = await sign(env.CONVEX_TO_N8N_KEY, { at: Date.now() + 310000, id: "evt" });
+  await assert.rejects(verify(env.CONVEX_TO_N8N_KEY, future));
+  assert.throws(() => execute("requests", "Verify and log notification", {}));
+  const badAttempt = await sign(env.CONVEX_TO_N8N_KEY, { id: "evt", kind: "approved", attempt: 0 });
+  assert.throws(() => execute("requests", "Verify and log notification", { body: badAttempt }));
 });

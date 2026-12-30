@@ -33,7 +33,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "const crypto = require('crypto');\nconst key = $env.N8N_TO_CONVEX_KEY;\nif (!key || key.length < 32) throw Error('Missing signing key');\nfunction signed(data) {\n  const body = JSON.stringify({ at: Date.now(), execution: String($execution.id), ...data });\n  const mac = crypto.createHmac('sha256', key).update(body).digest('hex');\n  return [{ json: { body, mac } }];\n}\nreturn signed({ op: 'overdue', cursor: $input.first().json.next ?? null });"
+        "jsCode": "const crypto = require('crypto');\nconst key = $env.N8N_TO_CONVEX_KEY;\nif (!key || key.length < 32) throw Error('Missing signing key');\nfunction signed(data) {\n  const body = JSON.stringify({ at: Date.now(), execution: String($execution.id), ...data });\n  const mac = crypto.createHmac('sha256', key).update(body).digest('hex');\n  return [{ json: { body, mac } }];\n}\nif (typeof $runIndex === 'number' && $runIndex >= 200) throw Error('Pagination limit exceeded');\nreturn signed({ op: 'overdue', cursor: $input.first()?.json?.next ?? null });"
       }
     },
     {
@@ -75,7 +75,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "const crypto = require('crypto');\nconst key = $env.N8N_TO_CONVEX_KEY;\nif (!key || key.length < 32) throw Error('Missing signing key');\nfunction signed(data) {\n  const body = JSON.stringify({ at: Date.now(), execution: String($execution.id), ...data });\n  const mac = crypto.createHmac('sha256', key).update(body).digest('hex');\n  return [{ json: { body, mac } }];\n}\nconst { ids, day, next } = $input.first().json;\nif (!Array.isArray(ids) || ids.length > 25) throw Error('Invalid overdue page');\nreturn signed({ op: 'remind', ids, day, next });"
+        "jsCode": "const crypto = require('crypto');\nconst key = $env.N8N_TO_CONVEX_KEY;\nif (!key || key.length < 32) throw Error('Missing signing key');\nfunction signed(data) {\n  const body = JSON.stringify({ at: Date.now(), execution: String($execution.id), ...data });\n  const mac = crypto.createHmac('sha256', key).update(body).digest('hex');\n  return [{ json: { body, mac } }];\n}\nconst { ids, day, next } = $input.first()?.json ?? {};\nif (!Array.isArray(ids) || ids.length > 25 || typeof day !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(day)) throw Error('Invalid overdue page');\nreturn signed({ op: 'remind', ids, day, next: next ?? null });"
       }
     },
     {

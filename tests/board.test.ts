@@ -252,3 +252,40 @@ test("actor write budget resets and does not affect other owners", async () => {
   vi.setSystemTime(Date.now() + 60000);
   await sam.mutation(api.board.save, data);
 });
+test("http automation rejects malformed envelopes and invalid fields cleanly", async () => {
+  const { t } = await setup();
+  const key = "y".repeat(32);
+  vi.stubEnv("N8N_TO_CONVEX_KEY", key);
+  const post = (raw: string) => t.fetch("/automation", { method: "POST", body: raw });
+  expect((await post("null")).status).toBe(401);
+  expect((await post("[]")).status).toBe(401);
+  const sendSigned = async (msg: object) => post(JSON.stringify(await sign(key, msg)));
+  expect((await sendSigned({ op: "overdue", execution: "1", cursor: 123 })).status).toBe(400);
+  expect((await sendSigned({ op: "receipt", execution: "1", id: "", kind: "pending", attempt: 1 })).status).toBe(400);
+  expect((await sendSigned({ op: "receipt", execution: "1", id: "evt", kind: "unknown", attempt: 1 })).status).toBe(400);
+  expect((await sendSigned({ op: "receipt", execution: "1", id: "evt", kind: "pending", attempt: 0 })).status).toBe(400);
+  expect((await sendSigned({ op: "remind", execution: "1", ids: ["a"], day: "not-a-day" })).status).toBe(400);
+  expect((await sendSigned({ op: "unknown", execution: "1" })).status).toBe(400);
+  expect((await sendSigned({ op: "overdue", execution: "bad id!" })).status).toBe(400);
+});
+test("outbound webhook send uses AbortSignal timeout and handles failures safely", async () => {
+  const { t, sam, dates } = await setup();
+  vi.stubEnv("N8N_REQUEST_WEBHOOK_URL", "https://example.test/webhook/lendloop-request");
+  vi.stubEnv("CONVEX_TO_N8N_KEY", "x".repeat(32));
+  await sam.mutation(api.board.borrow, dates);
+  const event = await t.run((ctx) => ctx.db.query("events").first());
+  if (!event) throw Error();
+  let seenSignal: AbortSignal | undefined;
+  const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    seenSignal = init?.signal ?? undefined;
+    return new Response(null, { status: 500 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    await t.action(internal.automation.send, { id: event._id });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(seenSignal).toBeInstanceOf(AbortSignal);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
