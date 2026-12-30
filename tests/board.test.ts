@@ -289,3 +289,47 @@ test("outbound webhook send uses AbortSignal timeout and handles failures safely
     vi.unstubAllGlobals();
   }
 });
+test("member availability, nav counts, competing flag, closeReason, and admin trust scope", async () => {
+  const { t, owner, sam, jo, admin, data, tool, dates } = await setup();
+  const r1 = await sam.mutation(api.board.borrow, dates);
+  await jo.mutation(api.board.borrow, dates);
+  const counts = await owner.query(api.board.counts, { day: today() });
+  expect(counts).toMatchObject({ incomingPending: 2, incomingOverdue: 0, outgoingOverdue: 0 });
+  const incoming = await owner.query(api.board.requests, {
+    view: "incoming",
+    day: today(),
+    paginationOpts: { numItems: 10, cursor: null },
+  });
+  expect(incoming.page.every((r) => r.competing)).toBe(true);
+  const ownerCard = (
+    await owner.query(api.board.catalog, {
+      day: today(),
+      category: "",
+      mine: true,
+      paginationOpts: { numItems: 10, cursor: null },
+    })
+  ).page[0];
+  expect(ownerCard).toMatchObject({ hasApproved: false, pendingCount: 2 });
+  const adminCard = (
+    await admin.query(api.board.catalog, {
+      day: today(),
+      category: "",
+      mine: false,
+      paginationOpts: { numItems: 10, cursor: null },
+    })
+  ).page[0];
+  expect(adminCard).toMatchObject({ lenderListingCount: 1 });
+  await owner.mutation(api.board.decide, { id: r1, status: "approved" });
+  const avail = await jo.query(api.board.availability, { tool, day: today() });
+  expect(avail.slots).toHaveLength(1);
+  expect(avail.hasOverdue).toBe(false);
+  await expect(t.query(api.board.availability, { tool, day: today() })).rejects.toThrow();
+  await admin.mutation(api.board.remove, { id: tool });
+  const closed = await jo.query(api.board.requests, {
+    view: "outgoing",
+    day: today(),
+    paginationOpts: { numItems: 10, cursor: null },
+  });
+  expect(closed.page[0]).toMatchObject({ status: "closed", closeReason: "removed" });
+  await owner.mutation(api.board.save, { ...data, name: "Saw" });
+});

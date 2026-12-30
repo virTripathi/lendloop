@@ -77,13 +77,20 @@ export const catalog = query({
         revision: v.number(),
         taken: v.boolean(),
         reserved: v.boolean(),
+        busyStart: v.optional(v.string()),
+        busyEnd: v.optional(v.string()),
+        hasApproved: v.boolean(),
+        pendingCount: v.number(),
         trusted: v.boolean(),
+        lenderRef: v.optional(v.string()),
+        lenderListingCount: v.optional(v.number()),
       }),
     ),
   ),
   args: { ...paging, category: v.string(), mine: v.boolean() },
   handler: async (ctx, { paginationOpts, category, mine }) => {
-    const owner = (await ctx.auth.getUserIdentity())?.subject;
+    const identity = (await ctx.auth.getUserIdentity())?.subject;
+    const isAdmin = !!identity && identity === process.env.ADMIN_CLERK_ID;
     // Server time decides availability; the client day arg only triggers UTC rollover refreshes.
     const now = nowUTC();
     const tomorrow = nextDay(now);
@@ -92,11 +99,11 @@ export const catalog = query({
         paginationOpts.numItems > 0 &&
         paginationOpts.numItems <= 40,
     );
-    requireThat(!mine || owner);
+    requireThat(!mine || identity);
     const tools = ctx.db.query("tools");
     const result = await (
-      mine && owner
-        ? tools.withIndex("mine", (q) => q.eq("owner", owner).eq("active", true))
+      mine && identity
+        ? tools.withIndex("mine", (q) => q.eq("owner", identity).eq("active", true))
         : tools.withIndex("catalog", (q) =>
             category ? q.eq("active", true).eq("category", category) : q.eq("active", true),
           )
@@ -108,21 +115,105 @@ export const catalog = query({
         const booking = await busy(ctx, t._id, now, tomorrow, now);
         const taken = !!booking;
         const summary = { name: t.name, category: t.category };
-        if (!owner) return taken ? null : summary;
+        if (!identity) return taken ? null : summary;
+        const isMine = t.owner === identity;
+        const revision = t.revision ?? 0;
+        const hasApproved = isMine ? !!(await bookings(ctx, t._id).first()) : false;
+        const pendingRows = isMine
+          ? await ctx.db
+              .query("loans")
+              .withIndex("pendingRevision", (q) =>
+                q.eq("tool", t._id).eq("status", "pending").eq("revision", revision),
+              )
+              .take(21)
+          : [];
+        let lenderRef: string | undefined;
+        let lenderListingCount: number | undefined;
+        if (isAdmin) {
+          const owned = await ctx.db
+            .query("tools")
+            .withIndex("mine", (q) => q.eq("owner", t.owner).eq("active", true))
+            .take(51);
+          lenderRef = (owned[0] ?? t)._id.slice(0, 6);
+          lenderListingCount = owned.length;
+        }
         return {
           ...summary,
           id: t._id,
           condition: t.condition,
           description: t.description,
-          mine: t.owner === owner,
+          mine: isMine,
           taken,
-          revision: t.revision ?? 0,
+          revision,
           reserved: !!booking && toPoint(booking.start) > now,
+          busyStart: booking ? toPoint(booking.start) : undefined,
+          busyEnd: booking ? (booking.endsAt ?? endPoint(booking.start, booking.end)) : undefined,
+          hasApproved,
+          pendingCount: pendingRows.length,
           trusted: !!(await badge(ctx, t.owner)),
+          lenderRef,
+          lenderListingCount,
         };
       }),
     );
     return { ...result, page: rows.filter((r) => r !== null) };
+  },
+});
+export const availability = query({
+  returns: v.object({
+    hasOverdue: v.boolean(),
+    revision: v.number(),
+    slots: v.array(v.object({ start: v.string(), end: v.string() })),
+  }),
+  args: { tool: v.id("tools"), day: v.string() },
+  handler: async (ctx, { tool }) => {
+    await actor(ctx);
+    const item = await ctx.db.get(tool);
+    requireThat(item?.active);
+    const now = nowUTC();
+    const first = await bookings(ctx, tool).first();
+    const hasOverdue = !!first && (!first.endsAt || first.endsAt <= now);
+    const upcoming = await ctx.db
+      .query("loans")
+      .withIndex("calendar", (q) => q.eq("tool", tool).eq("status", "approved").gt("endsAt", now))
+      .take(20);
+    return {
+      hasOverdue,
+      revision: item.revision ?? 0,
+      slots: upcoming.map((l) => ({ start: toPoint(l.start), end: l.endsAt ?? endPoint(l.start, l.end) })),
+    };
+  },
+});
+export const counts = query({
+  returns: v.object({
+    incomingPending: v.number(),
+    incomingOverdue: v.number(),
+    outgoingOverdue: v.number(),
+    capped: v.boolean(),
+  }),
+  args: { day: v.string() },
+  handler: async (ctx) => {
+    const { id } = await actor(ctx);
+    const now = nowUTC();
+    const [incoming, outgoing] = await Promise.all([
+      ctx.db.query("loans").withIndex("incoming", (q) => q.eq("lender", id)).order("desc").take(50),
+      ctx.db.query("loans").withIndex("outgoing", (q) => q.eq("borrower", id)).order("desc").take(50),
+    ]);
+    const incomingPending = incoming.filter(
+      (l) => l.status === "pending" && !l.closed && !isPastStart(l.start, now) && endPoint(l.start, l.end) > now,
+    ).length;
+    const incomingOverdue = incoming.filter(
+      (l) => l.status === "approved" && endPoint(l.start, l.end) <= now,
+    ).length;
+    const outgoingOverdue = outgoing.filter(
+      (l) => l.status === "approved" && endPoint(l.start, l.end) <= now,
+    ).length;
+    return {
+      incomingPending,
+      incomingOverdue,
+      outgoingOverdue,
+      capped: incoming.length === 50 || outgoing.length === 50,
+    };
   },
 });
 
@@ -320,6 +411,8 @@ export const requests = query({
       start: v.string(),
       end: v.string(),
       status: v.string(),
+      closeReason: v.optional(v.string()),
+      competing: v.boolean(),
       overdue: v.boolean(),
       reminder: v.optional(v.string()),
       activity: v.string(),
@@ -362,33 +455,58 @@ export const requests = query({
           .withIndex("pair", (q) => q.eq("lender", loan.lender).eq("borrower", loan.borrower))
           .first();
         const overdue = loan.status === "approved" && endPoint(loan.start, loan.end) <= now;
+        const removedTool = !tool?.active;
+        const editedTool = !!tool?.active && loan.revision !== (tool.revision ?? 0);
         const status = loan.closed
           ? "closed"
           : loan.status !== "pending"
             ? loan.status
-            : !tool?.active || loan.revision !== (tool.revision ?? 0)
+            : removedTool || editedTool
               ? "closed"
               : isPastStart(loan.start, now) || endPoint(loan.start, loan.end) <= now
                 ? "expired"
                 : "pending";
+        const closeReason =
+          status === "closed" ? (removedTool ? "removed" : "edited") : undefined;
+        let competing = false;
+        if (view === "incoming" && status === "pending") {
+          const peers = await ctx.db
+            .query("loans")
+            .withIndex("pendingRevision", (q) =>
+              q.eq("tool", loan.tool).eq("status", "pending").eq("revision", loan.revision ?? 0),
+            )
+            .take(20);
+          const myStart = toPoint(loan.start);
+          const myEnd = endPoint(loan.start, loan.end);
+          competing = peers.some(
+            (p) =>
+              p._id !== loan._id &&
+              !p.closed &&
+              !isPastStart(p.start, now) &&
+              toPoint(p.start) < myEnd &&
+              endPoint(p.start, p.end) > myStart,
+          );
+        }
         return {
           id: loan._id,
-          borrowerRef: (first ?? loan)._id.slice(0, 8),
+          borrowerRef: (first ?? loan)._id.slice(0, 6),
           name: loan.toolName ?? tool?.name,
           start: loan.start,
           end: loan.end,
           status,
+          closeReason,
+          competing,
           overdue,
           reminder: overdue && loan.borrower === id ? loan.reminded : undefined,
           activity:
-            (priorFailure ? "Earlier notification failed. " : "") +
+            (priorFailure ? "Earlier alert didn’t go through. " : "") +
             (!recent
               ? ""
               : recent.logged
-                ? `Notification logged ${new Date(recent.logged).toISOString().slice(0, 10)}`
+                ? `Update sent ${new Date(recent.logged).toISOString().slice(0, 10)}`
                 : recent.due
-                  ? "Notification queued"
-                  : "Notification failed"),
+                  ? "Update pending"
+                  : "Couldn’t send alert"),
           canDecide: status === "pending" && loan.lender === id,
           canReturn: canReturn(status, loan.start, now, loan.lender === id || loan.borrower === id),
         };

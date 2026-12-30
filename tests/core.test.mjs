@@ -2,7 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { rangeError, endPoint, canReturn } from "../convex/rules.ts";
+import {
+  rangeError,
+  endPoint,
+  canReturn,
+  buildRequestRange,
+  zonedToUTC,
+  durationLabel,
+} from "../convex/rules.ts";
 import { sign, verify } from "../convex/signing.ts";
 
 test("calendar dates and optional times are real and bounded", () => {
@@ -27,6 +34,36 @@ test("calendar dates and optional times are real and bounded", () => {
 test("exclusive ends and 30 elapsed days", () => {
   assert.equal(endPoint("2028-02-29", "2028-02-29"), "2028-03-01T00:00");
   assert.equal(rangeError("2028-02-01", "2028-03-02", "2028-02-01"), undefined);
+});
+test("timezone conversion handles local full days, inclusive ranges, and DST gaps", () => {
+  assert.equal(zonedToUTC("2028-05-05", "00:00", "Asia/Kolkata"), "2028-05-04T18:30");
+  assert.equal(zonedToUTC("2028-03-12", "02:30", "America/New_York"), null);
+  const utcSingle = buildRequestRange("single", {
+    start: "2028-05-05",
+    end: "",
+    startTime: "",
+    endTime: "",
+    timeZone: "UTC",
+  });
+  assert.deepEqual(utcSingle, { start: "2028-05-05", end: "2028-05-05" });
+  const utcRange = buildRequestRange("range", {
+    start: "2028-05-05",
+    end: "2028-05-07",
+    startTime: "",
+    endTime: "",
+    timeZone: "UTC",
+  });
+  assert.deepEqual(utcRange, { start: "2028-05-05", end: "2028-05-08" });
+  assert.equal(durationLabel(utcRange.start, utcRange.end), "3 days");
+  const istSingle = buildRequestRange("single", {
+    start: "2028-05-05",
+    end: "",
+    startTime: "",
+    endTime: "",
+    timeZone: "Asia/Kolkata",
+  });
+  assert.deepEqual(istSingle, { start: "2028-05-04T18:30", end: "2028-05-05T18:30" });
+  assert.equal(durationLabel(istSingle.start, istSingle.end), "1 day");
 });
 test("only participants can return an active loan", () => {
   assert.ok(canReturn("approved", "2028-01-01", "2028-01-01", true));
