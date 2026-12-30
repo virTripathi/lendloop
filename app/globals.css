@@ -118,7 +118,11 @@
 dialog {
   width: min(490px, 94vw);
   color: inherit;
-  padding: 24px;
+  padding: 22px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow-wrap: break-word;
 }
 dialog::backdrop {
   background: #102f2766;
@@ -304,14 +308,6 @@ nav button[aria-current="page"] {
   margin: 28px 0 18px;
   align-items: center;
 }
-.title h1,
-.title h2 {
-  font:
-    normal clamp(1.6rem, 2.6vw, 2.15rem) / 1.15 Georgia,
-    serif;
-  letter-spacing: -0.025em;
-  max-width: none;
-}
 .toolbar {
   justify-content: flex-start;
   gap: 10px;
@@ -345,7 +341,6 @@ nav button[aria-current="page"] {
   margin-bottom: 18px;
 }
 article,
-dialog,
 .empty {
   padding: 22px;
   background: var(--surface);
@@ -366,6 +361,14 @@ article h3 {
   font-weight: 700;
   line-height: 1.25;
   letter-spacing: -0.02em;
+}
+.title h1,
+.title h2 {
+  font:
+    normal clamp(1.6rem, 2.6vw, 2.15rem) / 1.15 Georgia,
+    serif;
+  letter-spacing: -0.025em;
+  max-width: none;
 }
 .card-top {
   width: 100%;
