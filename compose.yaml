@@ -1,0 +1,39 @@
+services:
+  web:
+    build: .
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3004}:3000"
+    env_file:
+      - .env.local
+    environment:
+      NEXT_TELEMETRY_DISABLED: "1"
+    volumes:
+      - ./app:/app/app
+      - ./convex:/app/convex
+      - ./proxy.ts:/app/proxy.ts
+      - ./tsconfig.json:/app/tsconfig.json
+    depends_on:
+      - n8n
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.50.21
+    ports:
+      - "127.0.0.1:5678:5678"
+    environment:
+      GENERIC_TIMEZONE: UTC
+      TZ: UTC
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?required}
+      CONVEX_SITE_URL: ${CONVEX_SITE_URL:?required}
+      CONVEX_TO_N8N_KEY: ${CONVEX_TO_N8N_KEY:?required}
+      N8N_TO_CONVEX_KEY: ${N8N_TO_CONVEX_KEY:?required}
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
+      # Local, single-author instance. Never import unreviewed workflows.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: none
+      EXECUTIONS_DATA_SAVE_ON_ERROR: none
+      EXECUTIONS_DATA_SAVE_MANUAL_EXECUTIONS: "false"
+      EXECUTIONS_DATA_PRUNE: "true"
+    volumes:
+      - workflows:/home/node/.n8n
+volumes:
+  workflows:

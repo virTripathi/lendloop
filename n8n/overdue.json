@@ -1,0 +1,218 @@
+{
+  "name": "LendLoop \u00b7 Overdue reminders",
+  "nodes": [
+    {
+      "id": "491a4144-4ee8-4cc6-9cd6-45169900c8d4",
+      "name": "Daily",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "00f6284b-40e0-4040-ba67-5853e7b6db5d",
+      "name": "Sign page",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        245,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst key = $env.N8N_TO_CONVEX_KEY;\nif (!key || key.length < 32) throw Error('Missing signing key');\nfunction signed(data) {\n  const body = JSON.stringify({ at: Date.now(), execution: String($execution.id), ...data });\n  const mac = crypto.createHmac('sha256', key).update(body).digest('hex');\n  return [{ json: { body, mac } }];\n}\nreturn signed({ op: 'overdue', cursor: $input.first().json.next ?? null });"
+      }
+    },
+    {
+      "id": "1698adea-e119-498e-9ede-415fed0b6af7",
+      "name": "Get overdue loans",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        490,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL + '/automation' }}",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "6b216e21-9496-4c4a-9f09-4a43b74c66bc",
+      "name": "Prepare reminders",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        735,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst key = $env.N8N_TO_CONVEX_KEY;\nif (!key || key.length < 32) throw Error('Missing signing key');\nfunction signed(data) {\n  const body = JSON.stringify({ at: Date.now(), execution: String($execution.id), ...data });\n  const mac = crypto.createHmac('sha256', key).update(body).digest('hex');\n  return [{ json: { body, mac } }];\n}\nconst { ids, day, next } = $input.first().json;\nif (!Array.isArray(ids) || ids.length > 25) throw Error('Invalid overdue page');\nreturn signed({ op: 'remind', ids, day, next });"
+      }
+    },
+    {
+      "id": "5bb109c9-9926-4079-a505-ffb3f864802e",
+      "name": "Post borrower reminders",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        980,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL + '/automation' }}",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "ada1aaff-5bba-4aa1-9693-f8fd0d42f80c",
+      "name": "More pages",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1225,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "62b32adf-7d3b-4c52-93d1-de4957831b67",
+              "leftValue": "={{ $json.next !== null }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "More pages": {
+      "main": [
+        [
+          {
+            "node": "Sign page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily": {
+      "main": [
+        [
+          {
+            "node": "Sign page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign page": {
+      "main": [
+        [
+          {
+            "node": "Get overdue loans",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get overdue loans": {
+      "main": [
+        [
+          {
+            "node": "Prepare reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare reminders": {
+      "main": [
+        [
+          {
+            "node": "Post borrower reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post borrower reminders": {
+      "main": [
+        [
+          {
+            "node": "More pages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC"
+  },
+  "active": false
+}

@@ -1,0 +1,93 @@
+{
+  "name": "LendLoop \u00b7 Request notifications",
+  "nodes": [
+    {
+      "id": "e4e580e3-9a7d-4080-9a76-3963aa0af6a2",
+      "name": "Request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-request",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "webhookId": "8b8b100d-97c6-4afe-a803-e0ce7632946d"
+    },
+    {
+      "id": "aa2a957f-ca4f-4687-b83e-a4bc3d10d9f0",
+      "name": "Verify and log notification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        245,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst key = $env.N8N_TO_CONVEX_KEY;\nif (!key || key.length < 32) throw Error('Missing signing key');\nfunction signed(data) {\n  const body = JSON.stringify({ at: Date.now(), execution: String($execution.id), ...data });\n  const mac = crypto.createHmac('sha256', key).update(body).digest('hex');\n  return [{ json: { body, mac } }];\n}\nconst { body, mac } = $input.first().json.body;\nconst incoming = $env.CONVEX_TO_N8N_KEY;\nif (!incoming || incoming.length < 32 || typeof body !== 'string' || body.length > 2048 || !/^[a-f0-9]{64}$/.test(mac)) throw Error('Invalid envelope');\nconst expected = crypto.createHmac('sha256', incoming).update(body).digest();\nif (!crypto.timingSafeEqual(expected, Buffer.from(mac, 'hex'))) throw Error('Invalid signature');\nconst { at, id, kind, attempt } = JSON.parse(body);\nif (!Number.isSafeInteger(at) || Math.abs(Date.now() - at) > 300000) throw Error('Expired');\nif (!['pending','approved','declined','returned'].includes(kind)) throw Error('Invalid event');\n// Convex binds this mock to the stored recipient and logs at most once.\nreturn signed({ op: 'receipt', id, kind, attempt });"
+      }
+    },
+    {
+      "id": "3d915b9c-5c26-43f1-95a5-f19b6dbda8e3",
+      "name": "Record mock",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        490,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL + '/automation' }}",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 10000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "Request": {
+      "main": [
+        [
+          {
+            "node": "Verify and log notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify and log notification": {
+      "main": [
+        [
+          {
+            "node": "Record mock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC"
+  },
+  "active": false
+}

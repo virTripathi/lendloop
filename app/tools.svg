@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 350 255">
+<title>LendLoop tools</title>
+ <ellipse cx="177" cy="224" rx="145" ry="10" fill="#bed2b1"/>
+ <circle cx="182" cy="128" r="106" fill="#f9f4cc"/>
+ <g stroke="#193e34" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+  <g transform="rotate(-24 120 128)">
+   <rect x="96" y="40" width="23" height="143" rx="5" fill="#efac41"/>
+   <path fill="#316053" d="M51 32h20v6h14v-8h35q33 0 47 30l-42-10-10 16H84v-8H71v6H51z"/>
+  </g>
+  <g transform="rotate(22 220 120)">
+   <path fill="#bcd3ce" d="M210 178V83q-29-19-4-50v27l16 8 15-9V32q25 30-4 51v95z"/>
+  </g>
+  <g transform="rotate(38 270 158)">
+   <path d="M256 103v-51l5-15 5 15v51" fill="#edeee1"/>
+   <rect x="246" y="90" width="30" height="90" rx="10" fill="#f7b33a"/>
+   <path d="M256 105v31m10-31v31"/>
+  </g>
+  <path fill="#468261" d="M156 135q-37-27-26-70 39 11 26 70m5-24q-2-47 35-60 2 43-35 60"/>
+  <path fill="#b4441d" d="M58 126h222l20 28-24 68H78l-21-69z"/>
+  <path fill="#ea6834" d="M57 150h243l-7 72H65z"/>
+  <path fill="#f58a4c" d="M52 119h252v35H52z"/>
+  <path fill="#245846" d="M133 121V98q0-14 14-14h62q14 0 14 14v23h-14v-22h-62v22z"/>
+  <rect x="157" y="138" width="42" height="35" rx="4" fill="#ffe2a2"/>
+  <path d="M172 152h12M80 174l3 30m194-30-3 30"/>
+ </g>
+</svg>

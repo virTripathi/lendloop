@@ -1,0 +1,14 @@
+**
+!package.json
+!package-lock.json
+!app/
+!app/**
+!convex/
+!convex/**
+!proxy.ts
+!tsconfig.json
+**/.env*
+**/*.pem
+**/*.key
+**/*.token
+**/AGENTS.md

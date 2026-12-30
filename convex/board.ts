@@ -1,0 +1,397 @@
+import { paginationOptsValidator, paginationResultValidator } from "convex/server";
+import { ConvexError, v } from "convex/values";
+import { internalMutation, mutation, query, type QueryCtx, type MutationCtx } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
+import { internal } from "./_generated/api";
+import { fields } from "./schema";
+import {
+  canReturn,
+  categories,
+  conditions,
+  intervalLabel,
+  isPastStart,
+  nowUTC,
+  endPoint,
+  nextDay,
+  rangeError,
+  toPoint,
+  today,
+} from "./rules";
+
+function requireThat(ok: unknown, message = "This action is unavailable."): asserts ok {
+  if (!ok) throw new ConvexError(message);
+}
+async function actor(ctx: QueryCtx) {
+  const id = (await ctx.auth.getUserIdentity())?.subject;
+  requireThat(id);
+  return { id, admin: id === process.env.ADMIN_CLERK_ID };
+}
+async function quota(ctx: MutationCtx, actor: string) {
+  const minute = Math.floor(Date.now() / 60000);
+  const usage = await ctx.db
+    .query("usage")
+    .withIndex("actor", (q) => q.eq("actor", actor))
+    .unique();
+  const writes = usage?.minute === minute ? usage.writes + 1 : 1;
+  requireThat(writes <= 60, "Too many changes. Try again next minute.");
+  if (usage) await ctx.db.patch(usage._id, { minute, writes });
+  else await ctx.db.insert("usage", { actor, minute, writes });
+}
+export const isAdmin = query({
+  returns: v.boolean(),
+  args: {},
+  handler: async (ctx) => (await actor(ctx)).admin,
+});
+const badge = (ctx: QueryCtx, owner: string) =>
+  ctx.db
+    .query("trusted")
+    .withIndex("owner", (q) => q.eq("owner", owner))
+    .unique();
+const bookings = (ctx: QueryCtx, tool: Id<"tools">) =>
+  ctx.db.query("loans").withIndex("calendar", (q) => q.eq("tool", tool).eq("status", "approved"));
+async function busy(ctx: QueryCtx, tool: Id<"tools">, start: string, end: string) {
+  const now = nowUTC();
+  const first = await bookings(ctx, tool).first();
+  if (!first) return null;
+  // Legacy rows sort first. Never approve against an incomplete calendar.
+  if (!first.endsAt || first.endsAt <= now) return first;
+  const point = toPoint(start);
+  // Disjoint approved intervals are ordered identically by start and end.
+  const next =
+    first.endsAt > point
+      ? first
+      : await ctx.db
+          .query("loans")
+          .withIndex("calendar", (q) => q.eq("tool", tool).eq("status", "approved").gt("endsAt", point))
+          .first();
+  return next && toPoint(next.start) < endPoint(start, end) ? next : null;
+}
+
+const paging = { paginationOpts: paginationOptsValidator, day: v.string() };
+export const catalog = query({
+  returns: paginationResultValidator(
+    v.union(
+      v.object({ name: v.string(), category: v.string() }),
+      v.object({
+        ...fields,
+        id: v.id("tools"),
+        mine: v.boolean(),
+        revision: v.number(),
+        taken: v.boolean(),
+        reserved: v.boolean(),
+        trusted: v.boolean(),
+      }),
+    ),
+  ),
+  args: { ...paging, category: v.string(), mine: v.boolean() },
+  handler: async (ctx, { paginationOpts, category, mine }) => {
+    const owner = (await ctx.auth.getUserIdentity())?.subject;
+    requireThat(
+      Number.isInteger(paginationOpts.numItems) &&
+        paginationOpts.numItems > 0 &&
+        paginationOpts.numItems <= 40,
+    );
+    requireThat(!mine || owner);
+    const tools = ctx.db.query("tools");
+    const result = await (
+      mine && owner
+        ? tools.withIndex("mine", (q) => q.eq("owner", owner).eq("active", true))
+        : tools.withIndex("catalog", (q) =>
+            category ? q.eq("active", true).eq("category", category) : q.eq("active", true),
+          )
+    )
+      .order("desc")
+      .paginate({ ...paginationOpts, maximumRowsRead: 80, maximumBytesRead: 256000 });
+    const rows = await Promise.all(
+      result.page.map(async (t) => {
+        const booking = await busy(ctx, t._id, nowUTC(), nextDay(today()));
+        const taken = !!booking;
+        const summary = { name: t.name, category: t.category };
+        if (!owner) return taken ? null : summary;
+        return {
+          ...summary,
+          id: t._id,
+          condition: t.condition,
+          description: t.description,
+          mine: t.owner === owner,
+          taken,
+          revision: t.revision ?? 0,
+          reserved: !!booking && toPoint(booking.start) > nowUTC(),
+          trusted: !!(await badge(ctx, t.owner)),
+        };
+      }),
+    );
+    return { ...result, page: rows.filter((r) => r !== null) };
+  },
+});
+
+export const save = mutation({
+  returns: v.id("tools"),
+  args: { id: v.optional(v.id("tools")), ...fields },
+  handler: async (ctx, { id, name, category, condition, description }) => {
+    const { id: owner } = await actor(ctx);
+    const data = { name: name.trim(), description: description.trim(), category, condition };
+    requireThat(
+      data.name &&
+        data.name.length <= 80 &&
+        data.description &&
+        data.description.length <= 400 &&
+        categories.includes(category) &&
+        conditions.includes(condition),
+      "Check the listing details.",
+    );
+    await quota(ctx, owner);
+    if (!id) return ctx.db.insert("tools", { ...data, owner, active: true });
+    const tool = await ctx.db.get(id);
+    requireThat(tool?.active && tool.owner === owner);
+    requireThat(!(await bookings(ctx, id).first()), "This tool has an outstanding reservation.");
+    if (Object.entries(data).every(([key, value]) => tool[key as keyof typeof data] === value))
+      return id;
+    const revision = (tool.revision ?? 0) + 1;
+    await ctx.db.patch(id, { ...data, revision });
+    await closePending(ctx, id, revision);
+    return id;
+  },
+});
+export const remove = mutation({
+  returns: v.null(),
+  args: { id: v.id("tools") },
+  handler: async (ctx, { id }) => {
+    const user = await actor(ctx),
+      tool = await ctx.db.get(id);
+    requireThat(tool?.active && (user.admin || user.id === tool.owner));
+    await quota(ctx, user.id);
+    await ctx.db.patch(id, { active: false });
+    await closePending(ctx, id);
+  },
+});
+export const trust = mutation({
+  returns: v.null(),
+  args: { id: v.id("tools"), trusted: v.boolean() },
+  handler: async (ctx, { id, trusted }) => {
+    const user = await actor(ctx);
+    requireThat(user.admin);
+    await quota(ctx, user.id);
+    const tool = await ctx.db.get(id);
+    requireThat(tool?.active);
+    const existing = await badge(ctx, tool.owner);
+    if (existing && !trusted) await ctx.db.delete(existing._id);
+    if (!existing && trusted) await ctx.db.insert("trusted", { owner: tool.owner });
+  },
+});
+
+async function notify(ctx: MutationCtx, loan: Id<"loans">, kind: string, recipient: string) {
+  const id = await ctx.db.insert("events", { loan, recipient, kind, attempts: 0, due: Date.now() });
+  await ctx.scheduler.runAfter(0, internal.automation.send, { id });
+}
+// Closing uses the existing declined receipt contract, with a distinct UI status.
+async function closePending(ctx: MutationCtx, tool: Id<"tools">, revision?: number) {
+  const rows = await ctx.db
+    .query("loans")
+    .withIndex("pendingRevision", (q) => {
+      const pending = q.eq("tool", tool).eq("status", "pending");
+      return revision === undefined ? pending : pending.lt("revision", revision);
+    })
+    .take(20);
+  for (const loan of rows) {
+    await ctx.db.patch(loan._id, { status: "declined", closed: true });
+    await notify(ctx, loan._id, "declined", loan.borrower);
+  }
+  if (rows.length === 20) await ctx.scheduler.runAfter(0, internal.board.closeBatch, { tool, revision });
+}
+export const closeBatch = internalMutation({
+  args: { tool: v.id("tools"), revision: v.optional(v.number()) },
+  handler: async (ctx, { tool, revision }) => closePending(ctx, tool, revision),
+});
+async function checkDates(ctx: QueryCtx, tool: Id<"tools">, start: string, end: string) {
+  const error = rangeError(start, end, nowUTC());
+  requireThat(!error, error);
+  const clash = await busy(ctx, tool, start, end);
+  if (clash)
+    throw new ConvexError(
+      clash.endsAt && clash.endsAt > nowUTC()
+        ? `Unavailable during ${intervalLabel(clash.start, clash.end)}. Choose different dates.`
+        : "Unavailable until the outstanding loan is returned.",
+    );
+}
+// Invalidate subscriptions at time boundaries without resetting loaded pages.
+export const refresh = internalMutation({
+  args: { id: v.id("loans") },
+  handler: async (ctx, { id }) => {
+    const loan = await ctx.db.get(id);
+    if (loan && (loan.status === "approved" || loan.status === "pending"))
+      await ctx.db.patch(id, { refreshedAt: Date.now() });
+  },
+});
+export async function scheduleRefresh(ctx: MutationCtx, id: Id<"loans">, point: string) {
+  const at = Date.parse(`${toPoint(point)}:00Z`);
+  if (at > Date.now()) await ctx.scheduler.runAt(at, internal.board.refresh, { id });
+}
+export const borrow = mutation({
+  returns: v.id("loans"),
+  args: { tool: v.id("tools"), revision: v.optional(v.number()), start: v.string(), end: v.string() },
+  handler: async (ctx, { tool, start, end, revision }) => {
+    const { id: borrower } = await actor(ctx),
+      item = await ctx.db.get(tool);
+    requireThat(item?.active && item.owner !== borrower);
+    requireThat(
+      (revision ?? 0) === (item.revision ?? 0),
+      "Listing changed. Close and reopen to review it.",
+    );
+    await checkDates(ctx, tool, start, end);
+    const duplicate = await ctx.db
+      .query("loans")
+      .withIndex("duplicate", (q) =>
+        q
+          .eq("borrower", borrower)
+          .eq("tool", tool)
+          .eq("status", "pending")
+          .eq("start", start)
+          .eq("end", end),
+      )
+      .order("desc")
+      .first();
+    if (duplicate && duplicate.revision === (item.revision ?? 0)) return duplicate._id;
+    await quota(ctx, borrower);
+    const loan = await ctx.db.insert("loans", {
+      tool,
+      borrower,
+      lender: item.owner,
+      toolName: item.name,
+      revision: item.revision ?? 0,
+      endsAt: endPoint(start, end),
+      start,
+      end,
+      status: "pending",
+      booked: false,
+    });
+    if (start.length === 16)
+      await ctx.scheduler.runAt(Date.parse(`${start}:00Z`) + 60000, internal.board.refresh, {
+        id: loan,
+      });
+    if (start.length === 10 && end.length === 16) await scheduleRefresh(ctx, loan, end);
+    await notify(ctx, loan, "pending", item.owner);
+    return loan;
+  },
+});
+export const decide = mutation({
+  returns: v.null(),
+  args: {
+    id: v.id("loans"),
+    status: v.union(v.literal("approved"), v.literal("declined"), v.literal("returned")),
+  },
+  handler: async (ctx, { id, status }) => {
+    const user = await actor(ctx),
+      loan = await ctx.db.get(id);
+    requireThat(loan);
+    const lender = user.id === loan.lender;
+    requireThat(lender || (status === "returned" && user.id === loan.borrower));
+    if (loan.status === status) return;
+    if (status === "returned") {
+      requireThat(canReturn(loan.status, loan.start, nowUTC(), lender || user.id === loan.borrower));
+    } else {
+      const listing = await ctx.db.get(loan.tool);
+      requireThat(
+        loan.status === "pending" &&
+          !isPastStart(loan.start, nowUTC()) &&
+          listing?.active &&
+          loan.revision === (listing.revision ?? 0),
+      );
+      // This indexed read and the following update share a serializable transaction.
+      if (status === "approved") {
+        await checkDates(ctx, loan.tool, loan.start, loan.end);
+        await scheduleRefresh(ctx, id, loan.start);
+        await scheduleRefresh(ctx, id, endPoint(loan.start, loan.end));
+      }
+    }
+    await quota(ctx, user.id);
+    await ctx.db.patch(id, { status, booked: status !== "declined" });
+    await notify(ctx, id, status, lender ? loan.borrower : loan.lender);
+  },
+});
+
+export const requests = query({
+  returns: paginationResultValidator(
+    v.object({
+      id: v.id("loans"),
+      name: v.optional(v.string()),
+      borrowerRef: v.string(),
+      start: v.string(),
+      end: v.string(),
+      status: v.string(),
+      overdue: v.boolean(),
+      reminder: v.optional(v.string()),
+      activity: v.string(),
+      canDecide: v.boolean(),
+      canReturn: v.boolean(),
+    }),
+  ),
+  args: { ...paging, view: v.union(v.literal("incoming"), v.literal("outgoing"), v.literal("history")) },
+  handler: async (ctx, { view, paginationOpts }) => {
+    const { id, admin } = await actor(ctx);
+    requireThat(
+      (view !== "history" || admin) &&
+        Number.isInteger(paginationOpts.numItems) &&
+        paginationOpts.numItems > 0 &&
+        paginationOpts.numItems <= 40,
+    );
+    const all = ctx.db.query("loans");
+    const selected =
+      view === "history"
+        ? all.withIndex("history", (q) => q.eq("booked", true))
+        : view === "incoming"
+          ? all.withIndex("incoming", (q) => q.eq("lender", id))
+          : all.withIndex("outgoing", (q) => q.eq("borrower", id));
+    const result = await selected
+      .order("desc")
+      .paginate({ ...paginationOpts, maximumRowsRead: 80, maximumBytesRead: 256000 });
+    const page = await Promise.all(
+      result.page.map(async (loan) => {
+        const tool = await ctx.db.get(loan.tool);
+        const events = await ctx.db
+          .query("events")
+          .withIndex("loan", (q) => q.eq("loan", loan._id))
+          .order("desc")
+          .take(3);
+        const recent = events[0];
+        const priorFailure = events.slice(1).some((e) => !e.logged && !e.due);
+        const first = await ctx.db
+          .query("loans")
+          .withIndex("pair", (q) => q.eq("lender", loan.lender).eq("borrower", loan.borrower))
+          .first();
+        const overdue = loan.status === "approved" && endPoint(loan.start, loan.end) <= nowUTC();
+        const status = loan.closed
+          ? "closed"
+          : loan.status !== "pending"
+            ? loan.status
+            : !tool?.active || loan.revision !== (tool.revision ?? 0)
+              ? "closed"
+              : isPastStart(loan.start, nowUTC()) || endPoint(loan.start, loan.end) <= nowUTC()
+                ? "expired"
+                : "pending";
+        return {
+          id: loan._id,
+          borrowerRef: (first ?? loan)._id.slice(0, 8),
+          name: loan.toolName ?? tool?.name,
+          start: loan.start,
+          end: loan.end,
+          status,
+          overdue,
+          reminder: overdue && loan.borrower === id ? loan.reminded : undefined,
+          activity:
+            (priorFailure ? "Earlier notification failed. " : "") +
+            (!recent
+              ? ""
+              : recent.logged
+                ? `Notification logged ${new Date(recent.logged).toISOString().slice(0, 10)}`
+                : recent.due
+                  ? "Notification queued"
+                  : "Notification failed"),
+          canDecide: status === "pending" && loan.lender === id,
+          canReturn: canReturn(status, loan.start, nowUTC(), loan.lender === id || loan.borrower === id),
+        };
+      }),
+    );
+    return { ...result, page };
+  },
+});

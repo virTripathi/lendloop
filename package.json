@@ -1,0 +1,33 @@
+{
+  "name": "lendloop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "backend": "convex dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
+    "test:convex": "vitest run tests/board.test.ts",
+    "lint": "biome lint app convex/*.ts tests proxy.ts",
+    "test:e2e": "node --test tests/e2e/*.test.mjs"
+  },
+  "dependencies": {
+    "@clerk/nextjs": "^7.0.0",
+    "convex": "^1.32.0",
+    "next": "^16.2.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@types/node": "^24",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "convex-test": "^0.0.41",
+    "playwright": "1.66.1",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.0"
+  }
+}

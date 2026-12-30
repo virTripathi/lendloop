@@ -1,0 +1,47 @@
+{
+  "name": "LendLoop \u00b7 Failure log",
+  "nodes": [
+    {
+      "id": "0f6c568b-28a1-4ed4-9894-52fdeb6939b3",
+      "name": "Workflow failure",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "3b6a99de-2824-4966-91ea-b8c970894db8",
+      "name": "Safe error summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        245,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const { workflow, execution } = $input.first().json;\nconst failure = { workflow: workflow?.name, execution: execution?.id, stage: execution?.lastNodeExecuted };\nconsole.error(JSON.stringify(failure));\nreturn [{ json: failure }];"
+      }
+    }
+  ],
+  "connections": {
+    "Workflow failure": {
+      "main": [
+        [
+          {
+            "node": "Safe error summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC"
+  },
+  "active": false
+}
